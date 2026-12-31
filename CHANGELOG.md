@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0rc1
+
+- Added a local read-only dashboard with aggregate queue and event counts, manual refresh, and an aggregate JSON endpoint.
+- Optional `--details` enables a paginated, state-filterable task list; task details are hidden by default and lease tokens are never selected.
+- Dashboard binds only to IPv4 loopback, rejects nonlocal Host headers and cross-site requests, escapes HTML, disables caching and framing, and does not accept task mutations.
+- Added dashboard regression tests and feedback/bug report templates. Existing queue database table layouts are unchanged.
+
 ## 0.2.1rc1
 
 - Added `report`, a local aggregate snapshot of task states and recorded events, without private task fields or lease tokens.

@@ -28,7 +28,7 @@ Issues = "https://github.com/ozzifishing/floka-devrelay/issues"
 floka-devrelay = "devrelay:main"
 
 [tool.setuptools]
-py-modules = ["devrelay"]
+py-modules = ["devrelay", "devrelay_dashboard"]
 
 [tool.setuptools.dynamic]
 version = {attr = "devrelay.VERSION"}

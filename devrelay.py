@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import time
 
-VERSION = "0.2.1rc1"
+VERSION = "0.3.0rc1"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
     seq INTEGER PRIMARY KEY,
@@ -244,6 +244,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "recover", "report", "demo"):
         commands.add_parser(name)
+    dashboard = commands.add_parser("dashboard", help="Observe an existing queue in a local browser")
+    dashboard.add_argument("--port", type=int, default=8765, help="Local port (0 chooses a free port)")
+    dashboard.add_argument("--details", action="store_true", help="Show task IDs and titles locally")
     listing = commands.add_parser("list")
     listing.add_argument("--state", choices=STATES)
     history = commands.add_parser("history")
@@ -266,7 +269,11 @@ def main(argv=None):
             command.add_argument("--lease-seconds", type=int, default=60)
     args = parser.parse_args(argv)
     try:
-        if args.command == "demo":
+        if args.command == "dashboard":
+            from devrelay_dashboard import serve
+            serve(args.db, args.port, args.details)
+            return 0
+        elif args.command == "demo":
             result = demo()
         else:
             queue = Queue(args.db)
