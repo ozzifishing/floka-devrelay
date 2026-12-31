@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import time
 
-VERSION = "0.1.0rc1"
+VERSION = "0.2.0rc1"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
     seq INTEGER PRIMARY KEY,
@@ -28,8 +28,12 @@ CREATE TABLE IF NOT EXISTS events (
     attempt INTEGER NOT NULL,
     worker TEXT
 );
+CREATE INDEX IF NOT EXISTS tasks_queue_idx ON tasks(state, attempts, seq);
+CREATE INDEX IF NOT EXISTS tasks_lease_idx ON tasks(state, lease_until);
+CREATE INDEX IF NOT EXISTS events_task_idx ON events(task_id, seq);
 """
 PUBLIC = "id, title, state, attempts, max_attempts, worker, lease_until"
+STATES = ("queued", "leased", "completed", "failed")
 
 
 class Queue:
@@ -77,13 +81,48 @@ class Queue:
                 raise ValueError("Task ID already exists with different inputs")
             return False
 
-    def list(self):
+    def list(self, state=None):
+        if state is not None and state not in STATES:
+            raise ValueError("Unknown task state")
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute(f"SELECT {PUBLIC} FROM tasks ORDER BY seq")]
+            if state is None:
+                rows = db.execute(f"SELECT {PUBLIC} FROM tasks ORDER BY seq")
+            else:
+                rows = db.execute(f"SELECT {PUBLIC} FROM tasks WHERE state = ? ORDER BY seq", (state,))
+            return [dict(row) for row in rows]
 
-    def history(self):
+    def show(self, task_id):
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM events ORDER BY seq")]
+            row = db.execute(f"SELECT {PUBLIC} FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if row is None:
+                raise ValueError("Task not found")
+            return dict(row)
+
+    def history(self, task_id=None):
+        with closing(self.connect()) as db:
+            if task_id is None:
+                rows = db.execute("SELECT * FROM events ORDER BY seq")
+            else:
+                rows = db.execute("SELECT * FROM events WHERE task_id = ? ORDER BY seq", (task_id,))
+            return [dict(row) for row in rows]
+
+    def status(self):
+        """Observe the queue without changing task states or disclosing lease tokens."""
+        with closing(self.connect()) as db:
+            now = self.clock()
+            rows = db.execute(
+                "SELECT state, COUNT(*) AS total, "
+                "SUM(CASE WHEN state = 'leased' AND lease_until <= ? THEN 1 ELSE 0 END) AS expired, "
+                "SUM(CASE WHEN state = 'leased' AND lease_until <= ? AND attempts < max_attempts "
+                "THEN 1 ELSE 0 END) AS recoverable FROM tasks GROUP BY state", (now, now)
+            ).fetchall()
+        counts = dict.fromkeys(STATES, 0)
+        for row in rows:
+            counts[row["state"]] = row["total"]
+        expired = sum(row["expired"] for row in rows)
+        recoverable = sum(row["recoverable"] for row in rows)
+        return {"counts": counts, "total": sum(counts.values()), "expired_leases": expired,
+                "claimable": counts["queued"] + recoverable}
 
     @staticmethod
     def duration(seconds):
@@ -96,12 +135,7 @@ class Queue:
             raise ValueError("Worker must be nonempty")
         with self.write() as db:
             now = self.clock()
-            expired = db.execute(
-                "SELECT * FROM tasks WHERE state = 'leased' AND lease_until <= ? ORDER BY seq",
-                (now,),
-            ).fetchall()
-            for task in expired:
-                self.release(db, task, "expired")
+            self._recover(db, now)
             task = db.execute(
                 "SELECT * FROM tasks WHERE state = 'queued' ORDER BY attempts, seq LIMIT 1"
             ).fetchone()
@@ -116,6 +150,22 @@ class Queue:
             self.event(db, task["id"], "claimed", task["attempts"] + 1, worker)
             row = db.execute(f"SELECT {PUBLIC} FROM tasks WHERE id = ?", (task["id"],)).fetchone()
             return dict(row, token=token)
+
+    def _recover(self, db, now):
+        expired = db.execute(
+            "SELECT * FROM tasks WHERE state = 'leased' AND lease_until <= ? ORDER BY seq",
+            (now,),
+        ).fetchall()
+        result = {"requeued": 0, "failed": 0}
+        for task in expired:
+            state = self.release(db, task, "expired")
+            result["requeued" if state == "queued" else "failed"] += 1
+        return result
+
+    def recover(self):
+        """Release expired leases without claiming a new task."""
+        with self.write() as db:
+            return self._recover(db, self.clock())
 
     def release(self, db, task, kind):
         state = "completed"
@@ -174,8 +224,14 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--db", type=Path, default=Path("devrelay.sqlite3"))
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("list", "history", "demo"):
+    for name in ("status", "recover", "demo"):
         commands.add_parser(name)
+    listing = commands.add_parser("list")
+    listing.add_argument("--state", choices=STATES)
+    history = commands.add_parser("history")
+    history.add_argument("--task", help="Only return events for this task ID")
+    show = commands.add_parser("show")
+    show.add_argument("id")
     add = commands.add_parser("add")
     add.add_argument("id")
     add.add_argument("title")
@@ -199,9 +255,15 @@ def main(argv=None):
             if args.command == "add":
                 result = {"created": queue.add(args.id, args.title, args.max_attempts)}
             elif args.command == "list":
-                result = queue.list()
+                result = queue.list(args.state)
             elif args.command == "history":
-                result = queue.history()
+                result = queue.history(args.task)
+            elif args.command == "show":
+                result = queue.show(args.id)
+            elif args.command == "status":
+                result = queue.status()
+            elif args.command == "recover":
+                result = queue.recover()
             elif args.command == "claim":
                 result = queue.claim(args.worker, args.lease_seconds)
             else:

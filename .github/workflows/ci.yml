@@ -19,3 +19,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -E -s -B -m unittest -v
       - run: python -E -s -B devrelay.py demo
+      - run: python -E -s -B -m examples.two_workers
+      - run: python -m pip install .
+      - run: floka-devrelay --version
+      - run: floka-devrelay demo

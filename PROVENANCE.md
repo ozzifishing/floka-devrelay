@@ -9,4 +9,4 @@ The DevRelay CLI and tests were created from scratch using Codex, based on funct
 | Python standard library, including sqlite3 | User-installed Python runtime | Governed by the runtime distribution's own notices |
 | SQLite engine | Provided by the local Python runtime | No SQLite engine or runtime is redistributed in this archive |
 
-There are no pip dependencies. The MIT license was approved for this release by Oleh Ozymok, the named copyright holder. See LICENSE for the full license and copyright notice.
+There are no runtime pip dependencies. The optional packaging build uses setuptools and wheel, installed separately and governed by their own licenses. GitHub Actions uses the platform's separately distributed checkout and Python setup actions. No vendored source or binaries are included. The MIT license was approved for this release by Oleh Ozymok, the named copyright holder. See LICENSE for the full license and copyright notice.

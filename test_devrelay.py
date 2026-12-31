@@ -1,5 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
@@ -83,6 +86,89 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(result, demo())
         self.assertEqual([task["state"] for task in result["tasks"]],
                          ["completed", "completed"])
+
+    def test_status_is_read_only_and_distinguishes_expired_leases(self):
+        self.queue.add("retry", "sample", 2)
+        self.queue.add("last", "sample", 1)
+        self.queue.add("waiting", "sample")
+        self.queue.claim("worker", 5)
+        self.queue.claim("worker", 5)
+        self.now += 5
+        before = self.queue.history()
+        self.assertEqual(self.queue.status(), {
+            "counts": {"queued": 1, "leased": 2, "completed": 0, "failed": 0},
+            "total": 3, "expired_leases": 2, "claimable": 2,
+        })
+        self.assertEqual(self.queue.history(), before)
+        self.assertEqual(len(self.queue.list("leased")), 2)
+
+    def test_explicit_recovery_is_idempotent(self):
+        self.queue.add("retry", "sample", 2)
+        self.queue.add("last", "sample", 1)
+        self.queue.claim("worker", 5)
+        self.queue.claim("worker", 5)
+        self.now += 5
+        self.assertEqual(self.queue.recover(), {"requeued": 1, "failed": 1})
+        self.assertEqual(self.queue.recover(), {"requeued": 0, "failed": 0})
+        self.assertEqual(self.queue.show("retry")["state"], "queued")
+        self.assertEqual(self.queue.show("last")["state"], "failed")
+        self.assertEqual(self.queue.status()["expired_leases"], 0)
+        self.assertEqual([e["kind"] for e in self.queue.history("last")],
+                         ["added", "claimed", "expired", "failed"])
+        with self.assertRaises(ValueError):
+            self.queue.show("unknown")
+        with self.assertRaises(ValueError):
+            self.queue.list("unknown")
+
+    def test_show_and_history_do_not_reveal_token(self):
+        self.queue.add("a", "sample")
+        claim = self.queue.claim("worker")
+        self.assertNotIn("token", self.queue.show("a"))
+        self.assertNotIn(claim["token"], json.dumps(self.queue.history("a")))
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(TemporaryDirectory())
+        self.db = Path(folder) / "cli.sqlite3"
+        self.script = Path(__file__).resolve().with_name("devrelay.py")
+
+    def args(self, *args):
+        return [sys.executable, "-B", str(self.script), "--db", str(self.db), *args]
+
+    def run_cli(self, *args, token=None):
+        result = subprocess.run(self.args(*args), input=None if token is None else token + "\n",
+                                text=True, capture_output=True, timeout=15, check=True)
+        return json.loads(result.stdout)
+
+    def test_cli_end_to_end(self):
+        self.assertEqual(self.run_cli("add", "one", "Example"), {"created": True})
+        self.assertEqual(self.run_cli("status")["claimable"], 1)
+        claimed = self.run_cli("claim", "worker")
+        self.assertNotIn("token", self.run_cli("show", "one"))
+        self.assertEqual(self.run_cli("complete", "one", "--token-stdin", token=claimed["token"]),
+                         "completed")
+        self.assertEqual(self.run_cli("list", "--state", "completed")[0]["id"], "one")
+        self.assertEqual(self.run_cli("history", "--task", "one")[-1]["kind"], "completed")
+        self.assertEqual(self.run_cli("recover"), {"requeued": 0, "failed": 0})
+        self.assertIsNone(self.run_cli("claim", "worker"))
+
+    def test_independent_processes_claim_exactly_once(self):
+        for i in range(6):
+            self.run_cli("add", str(i), "Example")
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            results = list(pool.map(lambda i: self.run_cli("claim", f"worker-{i}"), range(10)))
+        claims = [r for r in results if r is not None]
+        self.assertEqual(len(claims), 6)
+        self.assertEqual(len({r["id"] for r in claims}), 6)
+        self.assertEqual(self.run_cli("status")["counts"]["leased"], 6)
+
+    def test_cli_invalid_id_returns_nonzero(self):
+        result = subprocess.run(self.args("show", "missing"), text=True, capture_output=True,
+                                timeout=15)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Task not found", result.stderr)
+        self.assertEqual(result.stdout, "")
 
 
 if __name__ == "__main__":
