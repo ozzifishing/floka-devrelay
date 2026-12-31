@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import time
 
-VERSION = "0.2.0rc1"
+VERSION = "0.2.1rc1"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
     seq INTEGER PRIMARY KEY,
@@ -124,6 +124,24 @@ class Queue:
         return {"counts": counts, "total": sum(counts.values()), "expired_leases": expired,
                 "claimable": counts["queued"] + recoverable}
 
+    def report(self):
+        """Return aggregate queue statistics without task IDs, titles, workers or tokens."""
+        kinds = ("added", "claimed", "heartbeat", "completed", "attempt_failed", "expired",
+                 "queued", "failed")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            states = db.execute("SELECT state, COUNT(*) AS n FROM tasks GROUP BY state").fetchall()
+            events = db.execute("SELECT kind, COUNT(*) AS n FROM events GROUP BY kind").fetchall()
+        counts = dict.fromkeys(STATES, 0)
+        event_counts = dict.fromkeys(kinds, 0)
+        for row in states:
+            if row["state"] in counts:
+                counts[row["state"]] = row["n"]
+        for row in events:
+            if row["kind"] in event_counts:
+                event_counts[row["kind"]] = row["n"]
+        return {"report_version": 1, "task_counts": counts, "event_counts": event_counts}
+
     @staticmethod
     def duration(seconds):
         if not isinstance(seconds, int) or not 1 <= seconds <= 86400:
@@ -224,7 +242,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--db", type=Path, default=Path("devrelay.sqlite3"))
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("status", "recover", "demo"):
+    for name in ("status", "recover", "report", "demo"):
         commands.add_parser(name)
     listing = commands.add_parser("list")
     listing.add_argument("--state", choices=STATES)
@@ -262,6 +280,8 @@ def main(argv=None):
                 result = queue.show(args.id)
             elif args.command == "status":
                 result = queue.status()
+            elif args.command == "report":
+                result = queue.report()
             elif args.command == "recover":
                 result = queue.recover()
             elif args.command == "claim":

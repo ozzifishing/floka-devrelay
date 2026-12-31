@@ -4,7 +4,7 @@ FLOKA DevRelay is a local command-line queue for coordinating developer tasks. A
 
 [![Tests](https://github.com/ozzifishing/floka-devrelay/actions/workflows/ci.yml/badge.svg)](https://github.com/ozzifishing/floka-devrelay/actions/workflows/ci.yml)
 
-**Current candidate:** 0.2.0rc1. See [CHANGELOG.md](CHANGELOG.md). This is an early-stage project, not a hosted service or a production scheduler.
+**Current candidate:** 0.2.1rc1. See [CHANGELOG.md](CHANGELOG.md). This is an early-stage project, not a hosted service or a production scheduler.
 
 ## Run
 
@@ -55,6 +55,10 @@ python -B devrelay.py --db example.sqlite3 recover
 ```
 
 `status` is observational: its `counts` reflect stored states, `expired_leases` is the number of expired tasks still recorded as leased, and `claimable` estimates queued tasks plus expired tasks that have attempts remaining. `recover` updates expired leases without claiming new tasks, returning counts for `requeued` and `failed`. It does not consume an attempt. Both recovery and claiming perform writes atomically. Read commands and diagnostic output never include lease tokens; only a successful claim returns one.
+
+### Aggregate reporting and agent integration
+
+Run `python -B devrelay.py --db example.sqlite3 report` to get lifetime task-state and event counts from the local database. The report intentionally omits IDs, titles, worker labels, tokens, timestamps, file paths and individual records. It does not transmit data. Counts may still reveal workload volume; review them before sharing. Reports are not evidence of unique users or independent adoption. See [docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) for a practical CLI integration pattern and [docs/USE_CASE.md](docs/USE_CASE.md) for the maintainer-reported use case.
 
 ### Try two workers
 

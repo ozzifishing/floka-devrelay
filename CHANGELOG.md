@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1rc1
+
+- Added `report`, a local aggregate snapshot of task states and recorded events, without private task fields or lease tokens.
+- Added a tested report command and documented a generic trusted-agent workflow and maintainer-reported use case.
+
 ## 0.2.0rc1
 
 - Added read-only `status`, `show`, state-filtered `list`, and task-filtered `history` commands.

@@ -126,6 +126,23 @@ class QueueTests(unittest.TestCase):
         self.assertNotIn("token", self.queue.show("a"))
         self.assertNotIn(claim["token"], json.dumps(self.queue.history("a")))
 
+    def test_report_aggregates_without_private_fields(self):
+        self.assertEqual(self.queue.report()["task_counts"]["completed"], 0)
+        self.queue.add("private-id", "private-title")
+        task = self.queue.claim("private-worker")
+        self.queue.update(task["id"], task["token"], "fail")
+        task = self.queue.claim("private-worker")
+        self.queue.update(task["id"], task["token"], "complete")
+        before = self.queue.history()
+        report = self.queue.report()
+        self.assertEqual(report["task_counts"], {"queued": 0, "leased": 0, "completed": 1, "failed": 0})
+        self.assertEqual(report["event_counts"]["claimed"], 2)
+        self.assertEqual(report["event_counts"]["attempt_failed"], 1)
+        self.assertEqual(self.queue.history(), before)
+        encoded = json.dumps(report)
+        for private in ("private-id", "private-title", "private-worker", task["token"]):
+            self.assertNotIn(private, encoded)
+
 
 class CommandLineTests(unittest.TestCase):
     def setUp(self):
@@ -150,6 +167,7 @@ class CommandLineTests(unittest.TestCase):
                          "completed")
         self.assertEqual(self.run_cli("list", "--state", "completed")[0]["id"], "one")
         self.assertEqual(self.run_cli("history", "--task", "one")[-1]["kind"], "completed")
+        self.assertEqual(self.run_cli("report")["event_counts"]["completed"], 1)
         self.assertEqual(self.run_cli("recover"), {"requeued": 0, "failed": 0})
         self.assertIsNone(self.run_cli("claim", "worker"))
 
